@@ -434,7 +434,12 @@
                   (ns-interns 'shashurup.quf.vars)])
     (vars/push-server-updates! '*quota* u/quota)
     (gevents/listen js/window "load" (fn [_] (append-cell)))
-    (.addEventListener js/window "keydown" (keymap/keydown-handler-for))))
+    (.addEventListener js/window "keydown" (keymap/keydown-handler-for))
+    (.addEventListener js/window
+                       "beforeunload"
+                       (fn [e]
+                         (.preventDefault e)
+                         (set! (.-returnValue e) true)))))
 
 ;; specify reload hook with ^:after-load metadata
 (defn ^:after-load on-reload []
