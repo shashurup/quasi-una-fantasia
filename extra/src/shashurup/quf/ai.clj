@@ -120,7 +120,56 @@
                (filter #(= (:type %) "text"))
                (map :text))))
 
-(defn- query-model [host endpoint key model messages tools]
+(defn- query-model- [host endpoint key body]
+  (:body (http/post (str host endpoint)
+                    {:headers {"Authorization" (str "Bearer " key)}
+                     :content-type :json
+                     :as :json
+                     ;; :debug true
+                     ;; :debug-body true
+                     :form-params body})) )
+
+(defn- split-lines [subj]
+  (cond-> subj
+    (:content subj) (update :content s/split-lines)
+    (:reasoning subj) (update :reasoning s/split-lines)))
+
+(defn- join-lines [subj]
+  (cond-> subj
+      (:content subj) (update :content #(s/join "\n" %))
+      (:reasoning subj) (update :reasoning #(s/join "\n" %))))
+
+(defmulti query-model (fn [x & _] x))
+
+(defmethod query-model :default [_ host endpoint key model messages tools]
+  (let [resp (query-model- host
+                           endpoint
+                           key
+                           {:model model
+                            :messages (map join-lines messages)
+                            :tools tools})
+        {choices :choices
+         {input :prompt_tokens
+          output :completion_tokens} :usage} resp]
+    {:usage {:input input
+             :output output}
+     :resp [(split-lines (:message (first choices)))]}))
+
+(defmethod query-model :openai-responses [_ host endpoint key model messages tools]
+  (let [resp (query-model- host
+                           endpoint
+                           key
+                           {:model model
+                            :messages messages
+                            :tools tools})
+        {output :output
+         {input :input_tokens
+          output :output_tokens} :usage} resp]
+    {:usage {:input input
+             :output output}
+     :resp output}))
+
+(defmethod query-model :anthropic [_ host endpoint key model messages tools]
   (:body (http/post (str host endpoint)
                     {:headers {"Authorization" (str "Bearer " key)}
                      :content-type :json
@@ -128,6 +177,7 @@
                      ;; :debug true
                      ;; :debug-body true
                      :form-params {:model model
+                                   :max_tokens 4096
                                    :messages messages
                                    :tools tools}})))
 
@@ -159,16 +209,6 @@
                             (str k "=" (pr-str v))))
                      (s/join ", ")) ");"))
 
-(defn- split-lines [subj]
-  (cond-> subj
-    (:content subj) (update :content s/split-lines)
-    (:reasoning subj) (update :reasoning s/split-lines)))
-
-(defn- join-lines [subj]
-  (cond-> subj
-      (:content subj) (update :content #(s/join "\n" %))
-      (:reasoning subj) (update :reasoning #(s/join "\n" %))))
-
 (defn interact
   "Perform model interaction cycle.
    With tools call if necessary etc."
@@ -176,29 +216,30 @@
   (let [{{host :host
           key :key
           endpoint :endpoint
-          model :model} :config
+          model :model
+          dialect :dialect} :config
          tools :tools
          ms :messages} context
         messages (map #(select-keys % [:content :role :name :refusal
                                        :tool_calls :tool_call_id])
                       (get ms topic))
         key (if (map? key) (secrets/lookup key) key)]
-    (let [resp (query-model host
-                            (or endpoint *default-endpoint*)
-                            key
-                            model
-                            (map join-lines messages)
-                            tools)
-          message (-> resp :choices first :message split-lines)
-          {pt :prompt_tokens
-           ct :completion_tokens} (:usage resp)
+    (let [{{in :input
+            out :output} :usage
+           resp :resp} (query-model dialect
+                                    host
+                                    (or endpoint *default-endpoint*)
+                                    key
+                                    model
+                                    messages
+                                    tools)
           context (-> context
-                      (update-in [:messages topic] conj message)
+                      (update-in [:messages topic] into resp)
                       (update :usage assoc
-                              :prompt_tokens pt :completion_tokens ct)
-                      (update-in [:usage :prompt_tokens_total] (fnil + 0) pt)
-                      (update-in [:usage :completion_tokens_total] (fnil + 0) ct))]
-      (if-let [tool_calls (:tool_calls message)]
+                              :input_tokens in :output_tokens out)
+                      (update-in [:usage :input_tokens_total] (fnil + 0) in)
+                      (update-in [:usage :output_tokens_total] (fnil + 0) out))]
+      (if-let [tool_calls (some :tool_calls resp)]
         (let [tools_result (call-tools (:dispatch context)
                                        (:servers context)
                                        topic
