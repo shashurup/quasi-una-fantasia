@@ -111,8 +111,10 @@
 (defn- call-tool [dispatch servers fun args]
   (let [[server-name name] (dispatch fun)
         srv (servers server-name)]
-    (call-server srv "tools/call" {:name name
-                                   :arguments (json/parse-string args)})))
+    (if srv
+      (call-server srv "tools/call" {:name name
+                                     :arguments (json/parse-string args)})
+      {:result {:content [{:type "text" :text "No such tool"}]}})))
 
 (defn- extract-tool-text [subj]
   (s/join " "
