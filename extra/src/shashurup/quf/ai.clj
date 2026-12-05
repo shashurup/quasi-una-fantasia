@@ -229,6 +229,11 @@
                 (keep-indexed (fn [idx m] (if (msg-nums idx) nil m)))
                 vec))))
 
+(defn- mcp-fn-name [existing mcp-server-name fn-name]
+  (if (contains? existing fn-name)
+    (str mcp-server-name "__" fn-name)
+    fn-name))
+
 (defn ensure-mcp-servers-started
   "Ensure that all MCP servers started.
    context - optional, atom keeping model interaction state
@@ -248,13 +253,19 @@
          (swap! context update :servers assoc name srv)
          (let [tool-list (get-in (call-server srv "tools/list" {})
                                  [:result :tools])
-               tools (for [tool tool-list]
+               existing (->> (:tools @context)
+                             (map #(:name (:function %)))
+                             set)
+               tools (for [{tool-name :name
+                            desc :description
+                            params :inputSchema} tool-list]
                        {:type "function"
-                        :function {:name (str name "__" (:name tool))
-                                   :description (:description tool)
-                                   :parameters (:inputSchema tool)}})
+                        :function {:name (mcp-fn-name existing name tool-name)
+                                   :description desc
+                                   :parameters params}})
                dispatch (into {} (for [{tool-name :name} tool-list]
-                                   [(str name "__" tool-name) [name tool-name]]))]
+                                   [(mcp-fn-name existing name tool-name)
+                                    [name tool-name]]))]
            (swap! context update :tools concat tools)
            (swap! context update :dispatch merge dispatch)))))))
 
