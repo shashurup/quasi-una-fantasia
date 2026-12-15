@@ -9,7 +9,7 @@
            (java.util.concurrent TimeUnit)))
 
 (def ^:dynamic *default-endpoint* "/api/v1/chat/completions")
-(def ^:dynamic *default-message* "You are a large language model and a helpful assistant. Respond concisely.")
+(def ^:dynamic *default-message* "You are a helpful assistant. Respond concisely. Use markdown with images. Use $$ as a delimeter for katex formulas.")
 
 (def storage (atom {}))
 
