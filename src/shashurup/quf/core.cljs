@@ -57,6 +57,11 @@
   (let [sp (js/URLSearchParams. (.-search (.-location js/window)))]
     (.get sp name)))
 
+(defn set-location-param [subj name value]
+  (let [url (js/URL. subj)]
+    (.set (.-searchParams url) name value)
+    (str url)))
+
 (defn create-cell [id ns]
   (crate/html [:div.quf-cell {:id (str "cell-" id)}
                [:span.quf-prompt {:id (str "prompt-" id)} (prompt id ns)]
@@ -411,7 +416,8 @@
   "Open a new tab."
   {:keymap/key :new-tab}
   []
-  (.open js/window (.-location js/window)))
+  (.open js/window (set-location-param (.-location js/window)
+                                       "ns" (nrepl/get-ns))))
 
 (defn show-checkboxes
   "Show checkboxes on cell's result items."
