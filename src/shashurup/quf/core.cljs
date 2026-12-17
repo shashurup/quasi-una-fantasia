@@ -53,6 +53,10 @@
 (defn prompt [id ns]
   (str id "|" ns "=> "))
 
+(defn get-location-param [name]
+  (let [sp (js/URLSearchParams. (.-search (.-location js/window)))]
+    (.get sp name)))
+
 (defn create-cell [id ns]
   (crate/html [:div.quf-cell {:id (str "cell-" id)}
                [:span.quf-prompt {:id (str "prompt-" id)} (prompt id ns)]
@@ -87,10 +91,13 @@
             (assistant/plug id)
             (.addEventListener "keydown" keydown))
           expr-input))
-      (nrepl/send-clone (fn [_]
-                          (nrepl/send-eval "*ns*"
-                                           #(when (:value %)
-                                              (append-cell))))))))
+      (let [init-expr (if-let [ns (get-location-param "ns")]
+                        (str "(do (ns " ns ") *ns*)")
+                        "*ns*")]
+        (nrepl/send-clone (fn [_]
+                            (nrepl/send-eval init-expr
+                                             #(when (:value %)
+                                                (append-cell)))))))))
 
 (defn append-cell [] (insert-cell nil nil nil))
 
