@@ -54,20 +54,27 @@
          (future (io/copy (.getErrorStream proc) error)))
        proc))))
 
+(defn- check-read-result [subj process]
+  (if (= subj -1)
+    (let [exit (.waitFor process)]
+      (if (= exit 0)
+        subj
+        (throw (Exception. (str "Exit code " exit)))))
+    subj))
+
 (defn output
   "An output stream from the process instance.
    Throws when the process returns non zero status."
   [^Process subj]
   (let [^InputStream out (.getInputStream subj)]
     (proxy [FilterInputStream] [out]
-      (read [buf offset len]
-        (let [result (proxy-super read buf offset len)]
-          (if (= result -1)
-            (let [exit (.waitFor subj)]
-              (if (= exit 0)
-                result
-                (throw (Exception. (str "Exit code " exit)))))
-            result))))))
+      (read
+        ([] (check-read-result
+             (proxy-super read) subj))
+        ([buf] (check-read-result
+                (proxy-super read buf) subj))
+        ([buf offset len] (check-read-result
+                           (proxy-super read buf offset len) subj))))))
 
 (defn reader
   "A reader from the process from the process instance.
