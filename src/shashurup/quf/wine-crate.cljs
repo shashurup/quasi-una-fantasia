@@ -6,6 +6,10 @@
 ;; This is https://github.com/ibdknox/crate
 ;; stripped down to the essence
 
+(def ^:dynamic current-ns "http://www.w3.org/1999/xhtml")
+
+(def ^:dynamic ns-prefix-map {})
+
 (def xmlns {:xhtml "http://www.w3.org/1999/xhtml"
             :svg "http://www.w3.org/2000/svg"})
 
@@ -15,9 +19,9 @@
 (declare elem-factory)
 
 (defn- as-content [parent content]
-  (doseq[c content]
+  (doseq [c content]
     (let [child (cond
-                 	(satisfies? Element c) (-elem c)
+                  (satisfies? Element c) (-elem c)
                   (nil? c) nil
                   (map? c) (throw "Maps cannot be used as content")
                   (string? c) (gdom/createTextNode c)
@@ -65,24 +69,32 @@
                         map-attrs))))
 
 (defn- normalize-element
-  "Ensure a tag vector is of the form [nsp tag-name attrs content]."
+  "Ensure a tag vector is of the form [prefix tag-name attrs content]."
   [[tag & content]]
   (when (not (or (keyword? tag) (symbol? tag) (string? tag)))
     (throw (str tag " is not a valid tag name.")))
   (let [[_ tag id class] (re-matches re-tag (name tag))
-        [nsp tag]     (let [[nsp t] (string/split tag #":")
-                            ns-xmlns (xmlns (keyword nsp))]
-                           (if t
-                             [(or ns-xmlns nsp) t]
-                             [(:xhtml xmlns) nsp]))
+        [prefix tag]     (let [parts (string/split tag #":")]
+                           (if (= 1 (count parts))
+                             [nil (first parts)]
+                             parts))
         tag-attrs        (into {}
                                (filter #(not (nil? (second %)))
                                        {:id (or id nil)
                                         :class (if class (string/replace class #"\." " "))}))
         map-attrs        (first content)]
     (if (map? map-attrs)
-      [nsp tag (merge tag-attrs (normalize-map-attrs map-attrs)) (next content)]
-      [nsp tag tag-attrs content])))
+      [prefix tag (merge tag-attrs (normalize-map-attrs map-attrs)) (next content)]
+      [prefix tag tag-attrs content])))
+
+(defn- extract-ns-prefixes [attrs]
+  (->> attrs
+       (map (fn [[k v]]
+              [(string/split (name k) #":") v]))
+       (filter #(= (count (first %)) 2))
+       (filter #(= (ffirst %) "xmlns"))
+       (map (fn [[[_ k] v]] [k v]))
+       (into {})))
 
 (def create-elem (if (.-createElementNS js/document)
                    (fn [nsp tag]
@@ -91,11 +103,13 @@
                      (.createElement js/document tag))))
 
 (defn- elem-factory [tag-def]
-  (let [[nsp tag attrs content] (normalize-element tag-def)
-        elem (create-elem nsp tag)]
-    (dom-attr elem attrs)
-    (as-content elem content)
-    elem))
+  (let [[prefix tag attrs content] (normalize-element tag-def)]
+    (binding [ns-prefix-map (merge ns-prefix-map (extract-ns-prefixes attrs))
+              current-ns (attrs :xmlns current-ns)]
+      (let [elem (create-elem (ns-prefix-map prefix current-ns) tag)]
+        (dom-attr elem attrs)
+        (as-content elem content)
+        elem))))
 
 (defn html [& tags]
   (let [res (map elem-factory tags)]
